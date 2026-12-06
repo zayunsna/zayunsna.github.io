@@ -1,35 +1,105 @@
 ---
 hub: upgrades
 layout: post
-title: "Python 3.15 frozendict: when to use it, and where pandas still expects a dict"
+title: "Using Python 3.15 frozendict for configs and pandas inputs"
 description: >
-  frozendict is an immutable, hashable dict that can be a cache key or a safe default argument. It is not a dict
-  subclass, so pandas 3.1 rejects it in fillna and groupby.agg, and pd.DataFrame(frozendict) silently builds the
-  wrong table. Tested on Python 3.15.0.
+  Use frozendict for read-only configs and cache keys. See which pandas mapping calls need dict() in tests with
+  pandas 3.1.0 and 3.1.2.
 image: /assets/img/blog/python_frozendict/cover.png
+lastmod: 2026-12-07
+last_modified_at: 2026-12-07
 sitemap:
   changefreq: daily
   priority: 1.0
 ---
 
-# Python 3.15 frozendict: when to use it, and where pandas still expects a dict
+# Using Python 3.15 frozendict for configs and pandas inputs
 
-Python 3.15 adds `frozendict`, a built-in dictionary that cannot change after it is created
-([PEP 814](https://peps.python.org/pep-0814/)). Because it cannot change, it can be **hashed**. You can put it in a set,
-use it as a dict key, or pass it to a function wrapped in `functools.cache`. A normal `dict` can do none of these.
+If your code passes a Python 3.15 `frozendict` of column data to pandas, check the result's column
+names. In pandas 3.1.0 and 3.1.2, a two-column input became a single column containing the keys,
+with no warning. Pass `dict(columns)` to get the intended DataFrame.
 
-Use it for small read-only mappings: a model config, a lookup table, a default argument. Convert it back with `dict()`
-before you pass it to libraries that check for `dict`. In pandas 3.1.0, `pd.DataFrame(frozendict(...))` did not raise
-an error. It built a different table.
+`frozendict` is Python 3.15's built-in read-only mapping. Its keys and their associated objects
+are fixed at creation. When all its values are hashable, the mapping can be a cache key, a dict
+key, or a set member. Use it for read-only configs and defaults. [PEP 814](https://peps.python.org/pep-0814/)
 
-_Tested on 2026-10-27 with Python 3.15.0 (released 2026-10-09) and pandas 3.1.0 on macOS (Apple M5).
-The full script and its output are [here](/assets/code/python_frozendict/frozendict_demo.py)
-([output](/assets/code/python_frozendict/frozendict_out.txt))._
+## Check the DataFrame columns
 
-## Why a dict cannot be a cache key
+```python
+import pandas as pd
 
-A common pattern in data work: a function takes a config and does something slow, such as training or loading data.
-Caching it with `functools.cache` fails as soon as the config is a dict:
+columns = frozendict(a=[1, 2], b=[3, 4])
+print(pd.DataFrame(columns).to_dict("list"))
+print(pd.DataFrame(dict(columns)).to_dict("list"))
+```
+
+```
+{0: ['a', 'b']}
+{'a': [1, 2], 'b': [3, 4]}
+```
+
+The direct call iterated over the keys. The result was 2×1 with a string column named `0`.
+After conversion, the result was 2×2 with two `int64` columns. For an upgrade test, check the
+column labels, dtypes, and values together. A row count check alone would pass here.
+
+Use the same shallow `dict()` conversion for the mapping arguments below. The conversion
+copies the mapping and keeps references to its values, including the lists in this example.
+
+## pandas mapping arguments
+
+On 2026-12-07 I reran the original script and checked five calls in separate environments on
+CPython 3.15.0, macOS 27.0.1 (Apple M5, arm64). Both used NumPy 2.5.5, python-dateutil 4.0.0,
+and tzdata 2026.6. pandas 3.1.2 was the latest release on PyPI that day. [PyPI release](https://pypi.org/project/pandas/3.1.2/) ·
+[pandas 3.1.2 release notes](https://pandas.pydata.org/docs/whatsnew/v3.1.2.html)
+
+The constructors used `frozendict(a=[1, 2], b=[3, 4])`. The other calls used a DataFrame with
+`a=[1.0, None]` and `k=[1, 1]`. The `isin` check looked for `1.0` in column `a`, `fillna`
+filled `a` with zero, and `groupby("k").agg` summed `a`. pandas 3.1.0 and 3.1.2 produced
+the same results in all five tests.
+
+| API | `frozendict` | With `dict()` |
+|---|---|---|
+| `DataFrame` | `{0: ['a', 'b']}` | `{'a': [1, 2], 'b': [3, 4]}` |
+| `from_dict` | `{0: ['a', 'b']}` | `{'a': [1, 2], 'b': [3, 4]}` |
+| `isin` | `[False, False]` | `[True, False]` |
+| `fillna` | `ValueError` | `[1.0, 0.0]` |
+| `groupby.agg` | `TypeError` | `[1.0]` |
+
+The last three rows show column `a`. In the `isin` test, `k` was `[False, False]` in every run.
+`DataFrame` and `isin` gave no warnings. The `Pandas4Warning` from `from_dict` suggests using
+the constructor, which also returns the wrong column with direct `frozendict` input in these
+releases. All five `dict()` calls matched the plain-`dict` baseline on labels, dtypes, and
+values without warnings.
+[Recheck script](/assets/code/python_frozendict/pandas_frozendict_recheck.py) ·
+[pandas 3.1.0 output](/assets/code/python_frozendict/pandas_recheck_3.1.0.txt) ·
+[pandas 3.1.2 output](/assets/code/python_frozendict/pandas_recheck_3.1.2.txt)
+
+As of 2026-12-07, the constructor bug and the `from_dict` deprecation discussion were both
+open under the pandas 3.1.3 milestone. The broader proposal for constructor input implementing
+`Mapping` was open under the 3.2 milestone. `MappingProxyType` also produced `{0: ['a', 'b']}`
+in both tested releases. [Constructor bug #71853](https://github.com/pandas-dev/pandas/issues/71853) ·
+[`from_dict` issue #72068](https://github.com/pandas-dev/pandas/issues/72068) ·
+[General `Mapping` proposal #72069](https://github.com/pandas-dev/pandas/issues/72069)
+
+### What the October run recorded
+
+On 2026-10-27, I tested on macOS (Apple M5) with Python 3.15.0 (released 2026-10-09) and pandas
+3.1.0. For the inputs in that run, `pd.Series(m)`, `Series.map(m)`, `df.rename(columns=m)`, and
+`df.astype(m)` matched `dict`. The constructor returned the same wrong table seen in December.
+`df.fillna(m)` raised `ValueError: Invalid fill value: expected scalar, dict, Series or DataFrame; got frozendict`.
+`df.groupby("city").agg(m)` raised `TypeError: 'frozendict' object does not support item assignment`.
+`frozendict` implements `Mapping` and inherits directly from `object`. In these examples,
+`json.dumps`, `pickle`, and `**` unpacking also worked.
+[Python 3.15.0 release](https://www.python.org/downloads/release/python-3150/) ·
+[Original script](/assets/code/python_frozendict/frozendict_demo.py) ·
+[October output](/assets/code/python_frozendict/frozendict_out.txt) ·
+[December 3.1.0 rerun](/assets/code/python_frozendict/frozendict_demo_3.1.0.txt) ·
+[December 3.1.2 rerun](/assets/code/python_frozendict/frozendict_demo_3.1.2.txt)
+
+## Cache a function that takes a config
+
+A function wrapped in `functools.cache` needs hashable arguments. A plain dict raises
+`TypeError`. A `frozendict` with hashable values lets the function receive a mapping.
 
 ```python
 import functools
@@ -42,7 +112,10 @@ def train(params):
     calls += 1
     return f"model(lr={params['lr']}, depth={params['depth']})"
 
-train({"lr": 0.1, "depth": 6})                # TypeError: unhashable type: 'dict'
+try:
+    train({"lr": 0.1, "depth": 6})
+except TypeError as error:
+    print(f"TypeError: {error}")
 
 train(frozendict(lr=0.1, depth=6))
 train(frozendict(depth=6, lr=0.1))            # same items, different order
@@ -51,6 +124,7 @@ print(calls, train.cache_info())
 ```
 
 ```
+TypeError: unhashable type: 'dict'
 1 CacheInfo(hits=2, misses=1, maxsize=None, currsize=1)
 ```
 
@@ -65,13 +139,13 @@ print(list(a), list(b))                                  # ['x', 'y'] ['y', 'x']
 
 Iteration still follows insertion order, like a dict.
 
-Before 3.15 the usual workaround was a sorted tuple of items, `tuple(sorted(params.items()))`. That works, but the
-function then receives a tuple instead of a mapping, and the sort fails when the keys can't be compared with each other.
+On earlier Python versions, `tuple(sorted(params.items()))` can be a cache key if the keys can
+be sorted and every item is hashable. The function receives a tuple in that case.
 
 ## frozendict vs MappingProxyType
 
-`types.MappingProxyType` has been the standard "read-only dict" since Python 3.3. It is a **view**, not a copy.
-Code holding the original dict can still change it, and the proxy shows the change:
+`types.MappingProxyType` has exposed a read-only view since Python 3.3. Changes made through
+the original dict appear in the view.
 
 ```python
 from types import MappingProxyType
@@ -89,15 +163,15 @@ hash(view)                                    # TypeError: unhashable type: 'dic
 |---|---|---|---|
 | `m["k"] = v` | allowed | TypeError | TypeError |
 | Changes if the source dict changes | — | yes (it is a view) | no (it is a copy) |
-| Hashable (cache key, set member) | no | no | yes, if every value is hashable |
+| Hashable with a plain dict as the source (cache key, set member) | no | no | yes, if every value is hashable |
 | `isinstance(m, dict)` | True | False | False |
 
 Use `MappingProxyType` when you want to expose live data read-only, for example a class's internal registry.
-Use `frozendict` when the values should never change.
+Use `frozendict` when the associations should stay as they were at creation.
 
 ## A safe default argument
 
-A dict as a default argument is created once and shared by every call. This is a classic bug:
+A dict used as a default argument is created once and shared by every call.
 
 ```python
 def add_tag_dict(row, defaults={}):
@@ -114,13 +188,12 @@ print([add_tag_frozen({"id": i}) for i in range(2)])
 ```
 
 The counter kept growing because all three calls shared one dict. With a `frozendict` default, code that tries to
-change the default fails on the first call (`frozendict` has no `setdefault`, and item assignment raises `TypeError`)
-instead of quietly changing it for every later call. `**` unpacking works as usual, so read-only function bodies
-don't change.
+change the default fails on the first call (`frozendict` has no `setdefault`, and item assignment
+raises `TypeError`). Read-only use via `**` unpacking works as before.
 
 ## Only the top level is frozen
 
-`frozendict` freezes its keys and which object each key points to. It does not freeze the objects themselves:
+Each key keeps pointing to the same object. A list stored as a value still accepts changes.
 
 ```python
 cfg = frozendict(features=["age", "income"])
@@ -144,47 +217,10 @@ print(base, alias)                # frozendict({'lr': 0.1, 'depth': 8}) frozendi
 alias.update(depth=10)            # AttributeError: 'frozendict' object has no attribute 'update'
 ```
 
-## Where pandas still expects a dict
+## Construction, lookup, and hash cost
 
-`frozendict` is **not a subclass of `dict`**. It inherits from `object`, so `dict` methods can't change it
-([PEP 814](https://peps.python.org/pep-0814/), "Rejected ideas"). Code that checks `isinstance(x, dict)` treats it
-as something else. The standard library was fine: `json.dumps`, `pickle` and `**` unpacking all worked. pandas
-3.1.0 was mixed. I ran each call once with a `dict` and once with a `frozendict` holding the same items:
-
-| pandas call | with `frozendict` |
-|---|---|
-| `pd.Series(m)`, `Series.map(m)`, `df.rename(columns=m)`, `df.astype(m)` | same result as `dict` |
-| `df.fillna(m)` | `ValueError: Invalid fill value: expected scalar, dict, Series or DataFrame; got frozendict` |
-| `df.groupby("city").agg(m)` | `TypeError: 'frozendict' object does not support item assignment` |
-| `pd.DataFrame(m)` | **no error, wrong table** |
-
-The last one is the dangerous one:
-
-```python
-import pandas as pd
-
-print(pd.DataFrame({"a": [1, 2], "b": [3, 4]}).to_dict("list"))
-print(pd.DataFrame(frozendict(a=[1, 2], b=[3, 4])).to_dict("list"))
-```
-
-```
-{'a': [1, 2], 'b': [3, 4]}
-{0: ['a', 'b']}
-```
-
-With a `frozendict`, pandas iterated over the keys and built a single column holding `'a'` and `'b'`. A 2×2 table
-became a 2×1 table with no warning. `MappingProxyType` gives the same `{0: ['a', 'b']}`, so the problem is older
-than 3.15: pandas only builds columns from real dicts. What changes is that read-only mappings will now be passed
-around much more often. The `groupby.agg` error comes from pandas trying to write into the mapping you
-passed, while it renames lambda functions internally.
-
-The fix is to call `dict(m)` at the boundary. It is a shallow copy and costs about the same as building the
-frozendict (see below). Library support will probably improve, since 3.15 is only a few weeks old, but I didn't find
-a pandas issue for these cases on 2026-10-27. Check your own versions with the script above before you rely on it.
-
-## What does it cost?
-
-Timed with `timeit` (best of 5) on the same machine:
+These are the 2026-10-27 measurements from `timeit` (best of 5) on the Apple M5. The build
+row starts from a dict. Converting a `frozendict` back to a dict is a separate operation.
 
 | Operation | `dict` | `frozendict` |
 |---|---:|---:|
@@ -197,15 +233,6 @@ Timed with `timeit` (best of 5) on the same machine:
 Building and lookups cost the same as with a dict. The first `hash()` walks the items. Repeated hashes of the same
 object took the same ~13.5 ns at 20 keys and at 100,000 keys, which means the result is stored after the first
 call. A large frozendict used as a cache key pays the hashing cost once.
-
-## When to use it
-
-- **Configs and hyperparameters** that you pass to cached functions or collect in a set.
-- **Default arguments** and module-level constants such as column mappings.
-- **Data that crosses an API boundary** you don't want callers to change. (Use `MappingProxyType` if they should see your later changes.)
-
-Keep a plain `dict` when the code builds the mapping step by step. Also call `dict()` before you pass a frozendict
-into pandas or any library you haven't checked. It needs Python 3.15, so code that still supports older versions can't use the built-in yet.
 
 For the other 3.15 changes (lazy imports, unpacking in comprehensions, the new profiler), see
 [Python 3.15 for data work](/blog/2026-10-12-python_3_15_data/).

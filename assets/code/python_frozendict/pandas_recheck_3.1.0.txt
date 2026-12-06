@@ -1,0 +1,61 @@
+CPython 3.15.0
+macOS 27.0.1, arm64
+pandas==3.1.0
+numpy==2.5.5
+python-dateutil==4.0.0
+tzdata==2026.6
+
+DataFrame(m)
+  dict: {'a': [1, 2], 'b': [3, 4]}
+    shape=(2, 2); dtypes=['int64', 'int64']
+    warnings: none
+  frozendict: {0: ['a', 'b']}
+    shape=(2, 1); dtypes=['str']
+    warnings: none
+  dict(frozendict): {'a': [1, 2], 'b': [3, 4]}
+    shape=(2, 2); dtypes=['int64', 'int64']
+    warnings: none
+
+DataFrame.from_dict(m)
+  dict: {'a': [1, 2], 'b': [3, 4]}
+    shape=(2, 2); dtypes=['int64', 'int64']
+    warnings: none
+  frozendict: {0: ['a', 'b']}
+    shape=(2, 1); dtypes=['str']
+    Pandas4Warning: Passing a frozendict to DataFrame.from_dict is deprecated. Use the DataFrame constructor instead.
+  dict(frozendict): {'a': [1, 2], 'b': [3, 4]}
+    shape=(2, 2); dtypes=['int64', 'int64']
+    warnings: none
+
+df.isin(m)
+  dict: {'a': [True, False], 'k': [False, False]}
+    shape=(2, 2); dtypes=['bool', 'bool']
+    warnings: none
+  frozendict: {'a': [False, False], 'k': [False, False]}
+    shape=(2, 2); dtypes=['bool', 'bool']
+    warnings: none
+  dict(frozendict): {'a': [True, False], 'k': [False, False]}
+    shape=(2, 2); dtypes=['bool', 'bool']
+    warnings: none
+
+df.fillna(m)
+  dict: {'a': [1.0, 0.0], 'k': [1, 1]}
+    shape=(2, 2); dtypes=['float64', 'int64']
+    warnings: none
+  frozendict: ValueError: Invalid fill value: expected scalar, dict, Series or DataFrame; got frozendict
+    warnings: none
+  dict(frozendict): {'a': [1.0, 0.0], 'k': [1, 1]}
+    shape=(2, 2); dtypes=['float64', 'int64']
+    warnings: none
+
+df.groupby('k').agg(m)
+  dict: {'a': [1.0]}
+    shape=(1, 1); dtypes=['float64']
+    warnings: none
+  frozendict: TypeError: 'frozendict' object does not support item assignment
+    warnings: none
+  dict(frozendict): {'a': [1.0]}
+    shape=(1, 1); dtypes=['float64']
+    warnings: none
+
+DataFrame(MappingProxyType(m)): {0: ['a', 'b']}
